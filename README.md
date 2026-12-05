@@ -1,149 +1,59 @@
----
+# Picacg-Sign-In
 
-# **哔咔自动签到脚本**
+哔咔漫画每日打卡脚本：登录 → punch-in 打卡 → 邮件通知结果。多账号、随机设备 UUID、账号间随机延迟 5–10 秒。哔咔 API 的 HMAC-SHA256 签名已内置，开箱即用。
 
-本项目用于哔咔漫画平台的自动签到脚本。支持多账号签到、随机设备 ID 生成、邮件通知，可在 GitHub Actions 中运行。
+## 本地运行
 
----
+Python 3.7+，唯一依赖 httpx：
 
-## **功能特点**
-- **自动登录与签到**：自动完成账户的登录和每日打卡任务。
-- **多账号支持**：支持一次配置多个账号。
-- **随机设备 UUID**：避免因重复设备导致封号风险。
-- **邮件通知**：将签到结果通过邮件发送到指定邮箱。
-- **GitHub Actions 集成**：支持自动化运行与定时任务。
-
----
-
-## **使用说明**
-
-### **1. 克隆项目**
 ```bash
-git clone https://github.com/ilhmtfmlt2/pica-sign-in.git
-cd pica-sign-in
+pip install httpx
 ```
 
-### **2. 环境依赖**
-- Python 3.7+
-- 安装所需库：
-  ```bash
-  pip install -r requirements.txt
-  ```
+配置两个环境变量：
 
-### **3. 配置环境变量**
-#### **必需环境变量**
-在运行脚本前，请配置以下环境变量：
+| 变量 | 格式 |
+|---|---|
+| `ACCOUNT_LIST` | `邮箱1:密码1,邮箱2:密码2`（逗号分隔多账号） |
+| `EMAIL_CONFIG` | SMTP 配置 JSON，见下 |
 
-- **`ACCOUNT_LIST`**：账号列表，格式为：
-  ```
-  用户名1:密码1,用户名2:密码2,用户名3:密码3
-  ```
-  例如：
-  ```
-  user1:password1,user2:password2
-  ```
+```json
+{
+  "smtp_server": "smtp.qq.com",
+  "port": 465,
+  "sender_email": "you@qq.com",
+  "password": "SMTP 授权码（不是登录密码）",
+  "receiver_email": "you@qq.com"
+}
+```
 
-- **`EMAIL_CONFIG`**：邮件配置，JSON 格式，示例如下：
-  ```json
-  {
-    "smtp_server": "smtp.example.com",
-    "port": 465,
-    "sender_email": "your_email@example.com",
-    "password": "your_email_password",
-    "receiver_email": "receiver_email@example.com"
-  }
-  ```
-
-### **4. 本地运行**
-运行脚本：
 ```bash
-ACCOUNT_LIST="user1@example.com:password1,user2@example.com:password2" \
-EMAIL_CONFIG='{"smtp_server":"smtp.example.com","port":465,"sender_email":"your_email@example.com","password":"your_email_password","receiver_email":"receiver_email@example.com"}' \
+ACCOUNT_LIST='a@x.com:pass1,b@x.com:pass2' \
+EMAIL_CONFIG='{"smtp_server":"smtp.qq.com","port":465,"sender_email":"you@qq.com","password":"授权码","receiver_email":"you@qq.com"}' \
 python script.py
 ```
 
----
+## GitHub Actions 定时打卡
 
-## **GitHub Actions 配置**
+workflow 已内置（`.github/workflows/pica-sign-in.yml`）：
 
-### **1. 添加 GitHub Secrets**
-在项目的 GitHub 仓库中，进入 **Settings > Secrets and variables > Actions**，添加以下 Secrets：
-- `ACCOUNT_LIST`：账号列表，例如 `user1@example.com:password1,user2@example.com:password2`。
-- `EMAIL_CONFIG`：邮件配置，JSON 字符串形式。
+1. 仓库 Settings → Secrets and variables → Actions，添加 `ACCOUNT_LIST`、`EMAIL_CONFIG` 两个 Secret
+2. Actions 页手动 Run workflow 验证一遍
+3. 之后按 cron 自动跑（当前为每天 UTC 06:00，即北京时间 14:00；改 `pica-sign-in.yml` 里的 cron 即可调整）
 
-### **2. 创建工作流文件**
-在项目根目录下创建 `.github/workflows/pica-sign-in.yml` 文件，内容如下：
+## 实现要点
 
-```yaml
-name: 哔咔自动签到
+- 签名：`signature = HMAC-SHA256(api_secret, url + time + nonce + method + api_key)`，请求头带 `time` / `nonce` / `signature` / `app-uuid`，与哔咔 Android 客户端 (v2.2.1.3.3.4) 协议一致
+- 每个账号打卡之间 `random.uniform(5, 10)` 秒随机延迟，模拟真人节奏
+- 当天已打卡会返回 Already punch-in，属正常现象，不算错误
+- 所有账号结果汇总为一封「哔咔打卡结果通知」邮件
 
-on:
-  schedule:
-    - cron: '0 6 * * *' # 定时任务，修改为你需要的时间
-  workflow_dispatch: # 添加这个事件支持手动触发
+## 常见问题
 
-jobs:
-  sign_in:
-    runs-on: ubuntu-latest
-    steps:
-      - name: 检出代码
-        uses: actions/checkout@v3
+- **邮件没收到**：QQ / 163 邮箱要用授权码而不是登录密码；顺便查垃圾邮件
+- **登录失败**：核对账号密码；哔咔接口偶发不稳定，重跑即可
+- **凭据安全**：账号信息放在 Actions Secrets 里不会出现在日志，脚本本身也不落盘
 
-      - name: 设置 Python 环境
-        uses: actions/setup-python@v3
-        with:
-          python-version: 3.9
+## 风险提示
 
-      - name: 安装依赖
-        run: pip install httpx
-
-      - name: 执行签到脚本
-        env:
-          ACCOUNT_LIST: ${{ secrets.ACCOUNT_LIST }}
-          EMAIL_CONFIG: ${{ secrets.EMAIL_CONFIG }}
-        run: python script.py
-```
-
----
-
-## **自定义功能**
-
-- **随机延迟**：脚本在每个账号间引入随机延迟（5-10秒），模拟人工操作，降低被封风险。
-- **邮件通知**：可自定义 `EMAIL_CONFIG` 配置，支持大部分邮件服务提供商（如 QQ 邮箱、Gmail 等）。
-
----
-
-## **常见问题**
-### **1. 登录失败**
-- 确保账号和密码在 `ACCOUNT_LIST` 中填写正确。
-- 对于邮件服务，确认 SMTP 密码或授权码配置正确。
-
-### **2. GitHub Actions 执行失败**
-- 检查是否正确配置了 `Secrets` 中的环境变量。
-- 在 Actions 日志中查看详细的错误信息。
-
-### **3. 邮件未接收**
-- 确认 `EMAIL_CONFIG` 中的 SMTP 服务器、端口及凭据正确无误。
-- 检查垃圾邮件文件夹或邮箱服务商的屏蔽规则。
-
----
-
-## **免责声明**
-本脚本仅供个人学习和研究使用，过度使用可能导致账号封禁或其他限制。请自行承担使用风险。
-
----
-
-## **贡献指南**
-欢迎提交问题反馈、功能建议或 Pull Request 一起完善此项目！
-
----
-
-## **许可证**
-本项目采用 [MIT License](LICENSE) 开源许可证。
-
----
-
-### **作者**
-[Suta](https://github.com/ilhmtfmlt2)
-
----
+仅供个人学习研究。自动化打卡有封号风险，脚本已用随机延迟尽量压低频率，风险自负。
